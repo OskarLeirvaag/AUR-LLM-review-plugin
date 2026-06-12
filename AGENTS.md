@@ -26,6 +26,8 @@ bash -n aur-llm-review install.sh test/run.sh
 shellcheck aur-llm-review install.sh test/run.sh
 ./test/run.sh
 git diff --check
+docker run --rm --network none --user "$(id -u):$(id -g)" --volume "$PWD:/repo" \
+  ghcr.io/gitleaks/gitleaks:v8.24.3 git --no-banner --redact --log-opts=--all /repo
 ```
 
 Tests must mock `curl`; never make live Anthropic requests from the test suite or CI. Keep

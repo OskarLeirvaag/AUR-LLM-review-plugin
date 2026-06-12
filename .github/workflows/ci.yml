@@ -11,7 +11,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Install ShellCheck and jq
         run: sudo apt-get update && sudo apt-get install -y shellcheck jq
       - name: Syntax
@@ -26,9 +26,14 @@ jobs:
   secrets:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Scan complete Git history
+        run: >-
+          docker run --rm
+          --network none
+          --user "$(id -u):$(id -g)"
+          --volume "$PWD:/repo"
+          ghcr.io/gitleaks/gitleaks:v8.24.3
+          git --no-banner --redact --log-opts=--all /repo
