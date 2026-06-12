@@ -23,10 +23,27 @@ else
   echo "kept existing: $CONF_DIR/config"
 fi
 
-# Wire into yay (idempotent; --save persists to ~/.config/yay/config.json).
+# Wire into yay by editing its config directly. We deliberately do NOT run
+# `yay ... --save`: bare yay (no -S/-Y operation) defaults to -Syu, so that form
+# kicks off a full system upgrade as a side effect of saving config. Editing
+# ~/.config/yay/config.json with jq is transaction-free and needs no password.
+YAY_CFG="$HOME/.config/yay/config.json"
 if command -v yay >/dev/null 2>&1; then
-  yay --editmenu --editor "$TARGET" --answeredit All --save >/dev/null
-  echo "yay configured: editmenu on, editor=$TARGET, answeredit=All"
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "WARNING: jq not found; cannot edit $YAY_CFG. Set editmenu/editor/answeredit by hand."
+  else
+    mkdir -p "$(dirname "$YAY_CFG")"
+    base='{}'; [ -f "$YAY_CFG" ] && base="$(cat "$YAY_CFG")"
+    tmp="$(mktemp)"
+    if printf '%s' "$base" | jq --arg ed "$TARGET" \
+         '. + {editmenu: true, editor: $ed, answeredit: "All"}' >"$tmp" 2>/dev/null; then
+      mv "$tmp" "$YAY_CFG"
+      echo "yay configured in $YAY_CFG: editmenu on, editor=$TARGET, answeredit=All"
+    else
+      rm -f "$tmp"
+      echo "WARNING: could not parse/update $YAY_CFG; set editmenu/editor/answeredit by hand."
+    fi
+  fi
 else
   echo "WARNING: yay not found; skipped yay wiring."
 fi
