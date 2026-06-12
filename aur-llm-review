@@ -50,6 +50,7 @@ done
 . "$CONFIG"
 MODEL="${MODEL:-claude-opus-4-8}"
 WEB_SEARCH="${WEB_SEARCH:-1}"
+PARALLEL="${PARALLEL:-4}"   # max concurrent scans after the cache is warmed
 : "${ANTHROPIC_API_KEY:=}"
 case "$ANTHROPIC_API_KEY" in
   ""|PASTE-KEY-HERE) fail_open "ANTHROPIC_API_KEY not set in $CONFIG" ;;
@@ -534,8 +535,16 @@ call_api() {
   return 1
 }
 
-# ---- render one package's verdict -------------------------------------------
-NONSAFE=0
+# ---- extract just the verdict word (SAFE|SUSPICIOUS|MALICIOUS|ERROR) --------
+verdict_of() {
+  local resp=$1 jsontext v
+  jsontext=$(jq -r 'first(.content[]? | select(.type=="text") | .text) // empty' <<<"$resp" 2>/dev/null)
+  [ -n "$jsontext" ] || { echo ERROR; return; }
+  v=$(jq -r '.verdict // empty' <<<"$jsontext" 2>/dev/null)
+  case "$v" in SAFE|SUSPICIOUS|MALICIOUS) echo "$v" ;; *) echo ERROR ;; esac
+}
+
+# ---- render one package's verdict (display only; no globals) ----------------
 render_verdict() {
   local resp=$1 pkg=$2 jsontext verdict summary
   jsontext=$(jq -r 'first(.content[]? | select(.type=="text") | .text) // empty' <<<"$resp")
@@ -549,9 +558,9 @@ render_verdict() {
   local color label
   case "$verdict" in
     SAFE)       color=$C_GRN; label="SAFE" ;;
-    SUSPICIOUS) color=$C_YEL; label="SUSPICIOUS"; NONSAFE=1 ;;
-    MALICIOUS)  color=$C_RED; label="MALICIOUS";  NONSAFE=1 ;;
-    *)          color=$C_YEL; label="$verdict";   NONSAFE=1 ;;
+    SUSPICIOUS) color=$C_YEL; label="SUSPICIOUS" ;;
+    MALICIOUS)  color=$C_RED; label="MALICIOUS" ;;
+    *)          color=$C_YEL; label="$verdict" ;;
   esac
 
   printf '\n%s%s [%s]%s %s\n' "$color" "$C_BLD" "$label" "$C_RST" "$pkg"
@@ -572,19 +581,55 @@ render_verdict() {
   printf '%s  tokens: in=%s cached=%s out=%s%s\n' "$C_DIM" "$in" "$cached" "$out" "$C_RST"
 }
 
-# ---- main loop over packages ------------------------------------------------
-printf '%saur-llm-review:%s screening %d package(s) with %s\n' "$C_BLD" "$C_RST" "${#ORDER[@]}" "$MODEL"
-
-HAD_ERROR=0
-for dir in "${ORDER[@]}"; do
-  pkg=${dir##*/}
+# ---- scan one package into files (safe to run as a background job) ----------
+# $1 dir  $2 display-output file  $3 status file (one word verdict / ERROR)
+# Display is written to a file (not the shared terminal) so parallel jobs don't
+# interleave; the parent cats them back in order. Color escape sequences were
+# captured at startup, so they survive the file round-trip.
+scan_one() {
+  local dir=$1 outf=$2 statf=$3 user_text resp
+  local pkg=${dir##*/}
+  : >"$outf"
   user_text=$(build_user_text "$dir")
-  if resp=$(call_api "$user_text"); then
-    render_verdict "$resp" "$pkg" || HAD_ERROR=1
+  if resp=$(call_api "$user_text" 2>>"$outf"); then
+    render_verdict "$resp" "$pkg" >>"$outf" 2>&1
+    verdict_of "$resp" >"$statf"
   else
-    HAD_ERROR=1
-    printf '\n%s  [scan-error] %s — could not get a verdict (see message above)%s\n' "$C_YEL" "$pkg" "$C_RST"
+    printf '\n%s  [scan-error] %s — could not get a verdict (see message above)%s\n' \
+      "$C_YEL" "$pkg" "$C_RST" >>"$outf"
+    echo ERROR >"$statf"
   fi
+}
+
+# ---- main: warm the cache on package 1, then fan out the rest ----------------
+n=${#ORDER[@]}
+printf '%saur-llm-review:%s screening %d package(s) with %s (parallel=%s)\n' \
+  "$C_BLD" "$C_RST" "$n" "$MODEL" "$PARALLEL"
+
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/aur-llm-review.XXXXXX") || fail_open "could not create temp dir"
+trap 'rm -rf "$WORKDIR"' EXIT
+
+# Package 0 runs alone first: a non-streaming call completes before we fan out,
+# so it WRITES the prompt cache that packages 1..N-1 then READ concurrently.
+# (Firing all N at once would make every request a cache miss — see README.)
+scan_one "${ORDER[0]}" "$WORKDIR/0.out" "$WORKDIR/0.stat"
+
+# Packages 1..N-1: bounded-concurrency fan-out, all reading the warm cache.
+for ((idx=1; idx<n; idx++)); do
+  scan_one "${ORDER[idx]}" "$WORKDIR/$idx.out" "$WORKDIR/$idx.stat" &
+  while (( $(jobs -rp | wc -l) >= PARALLEL )); do wait -n 2>/dev/null || sleep 0.3; done
+done
+wait
+
+# Print every package's result in discovery order; aggregate status.
+NONSAFE=0
+HAD_ERROR=0
+for ((idx=0; idx<n; idx++)); do
+  cat "$WORKDIR/$idx.out" 2>/dev/null
+  case "$(cat "$WORKDIR/$idx.stat" 2>/dev/null)" in
+    SUSPICIOUS|MALICIOUS) NONSAFE=1 ;;
+    ERROR|"")             HAD_ERROR=1 ;;
+  esac
 done
 
 if [ "$HAD_ERROR" = "1" ]; then

@@ -10,3 +10,7 @@ MODEL=claude-opus-4-8
 # 1 = let the model use web search to verify source URLs / check reports (a bit slower).
 # 0 = offline, faster, no network tool.
 WEB_SEARCH=1
+
+# Max concurrent scans. Package 1 is always scanned alone first to warm the prompt
+# cache; the rest fan out up to this many at a time (and read the warm cache).
+PARALLEL=4

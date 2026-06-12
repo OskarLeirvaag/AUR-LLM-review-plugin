@@ -15,9 +15,20 @@ findings. You still decide at yay's normal `Proceed? [Y/n]` prompt.
 yay -S some-aur-pkg
   └─ yay clones build files (target + AUR deps) into ~/.cache/yay/<pkg>/
   └─ yay's edit-menu runs aur-llm-review with those files   (answeredit=All ⇒ automatic)
-        └─ one Claude API call per package → structured verdict + findings printed
+        └─ pkg 1 scanned alone (warms the prompt cache)
+        └─ pkgs 2..N scanned in parallel (read the warm cache)
+        └─ structured verdict + findings printed per package, in order
   └─ yay: "Proceed with installation? [Y/n]"   ← your abort point
 ```
+
+### Parallelism + caching (why package 1 runs alone)
+
+A yay transaction often pulls several AUR dependencies. Scanning them sequentially is slow, but
+firing them all at once is *worse for cost*: a prompt-cache entry isn't readable until the first
+request completes, so N simultaneous identical-prefix requests are all cache **misses** (each
+pays the 1.25× write). So the tool scans package 1 by itself first — that one write warms the
+cache — then fans out the rest up to `PARALLEL` at a time, all reading the warm prefix (~0.1×,
+and faster). Output is buffered per package and printed in discovery order, never interleaved.
 
 ### API usage (why it's not a naive call)
 
@@ -64,6 +75,7 @@ aur-llm-review ./PKGBUILD ./pkg.install
 | `ANTHROPIC_API_KEY` | —                  | required; from console.anthropic.com     |
 | `MODEL`             | `claude-opus-4-8`  | also `claude-sonnet-4-6`, `claude-haiku-4-5` |
 | `WEB_SEARCH`        | `1`                | `0` = offline, faster, no web tool       |
+| `PARALLEL`          | `4`                | max concurrent scans after cache warm-up |
 
 ## Limits
 
