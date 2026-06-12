@@ -68,6 +68,12 @@ aur-llm-review ~/.cache/yay/<pkg>     # scan a clone dir
 aur-llm-review ./PKGBUILD ./pkg.install
 ```
 
+Whatever you point it at, it reviews the **whole package**: given a `PKGBUILD` (or any
+file), it also harvests the sibling `*.install` scriptlets and `*.hook` files from the same
+directory. This matters because yay's edit menu often hands the tool only the `PKGBUILD`, yet
+the install scriptlet — which runs at transaction time, often as root — is the highest-risk
+file. Run with `AUR_LLM_REVIEW_DEBUG=1` to print exactly which files are sent per package.
+
 ## Config (`~/.config/aur-llm-review/config`, chmod 600)
 
 | key                 | default            | meaning                                  |

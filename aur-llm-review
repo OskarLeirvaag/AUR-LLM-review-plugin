@@ -57,16 +57,33 @@ case "$ANTHROPIC_API_KEY" in
 esac
 
 # ---- collect target files, grouped by package directory --------------------
-# Args may be files (yay) or directories (manual). Build a newline list per dir.
+# Args may be files (yay passes PKGBUILD paths) or directories (manual use).
+# CRUCIAL: yay's edit menu often hands us only the PKGBUILD, but the install
+# scriptlet (install=foo.install) and any pacman .hook live BESIDE it and are
+# exactly where the threat concentrates. So for every file or dir we're given,
+# we harvest the whole package's PKGBUILD/*.install/*.hook set from its dir,
+# deduping by absolute path so nothing is reviewed twice.
 declare -A PKG_FILES   # dir -> newline-separated file list
+declare -A SEEN_FILE   # abs path -> 1 (dedupe)
 ORDER=()               # preserve dir discovery order
 
 add_file() {
-  local f=$1 dir
+  local f=$1 dir abs
   [ -f "$f" ] || return 0
-  dir=$(cd "$(dirname "$f")" && pwd)
+  abs="$(cd "$(dirname "$f")" && pwd)/$(basename "$f")"
+  [ -z "${SEEN_FILE[$abs]+x}" ] || return 0
+  SEEN_FILE[$abs]=1
+  dir="$(dirname "$abs")"
   if [ -z "${PKG_FILES[$dir]+x}" ]; then ORDER+=("$dir"); PKG_FILES[$dir]=""; fi
-  PKG_FILES[$dir]+="$f"$'\n'
+  PKG_FILES[$dir]+="$abs"$'\n'
+}
+
+# Harvest PKGBUILD/*.install/*.hook from a directory (maxdepth controls how deep).
+harvest_dir() {
+  local d=$1 depth=$2 f
+  while IFS= read -r -d '' f; do add_file "$f"; done < <(
+    find "$d" -maxdepth "$depth" -type f \
+      \( -name PKGBUILD -o -name '*.install' -o -name '*.hook' \) -print0 2>/dev/null)
 }
 
 if [ "$#" -eq 0 ]; then
@@ -76,15 +93,25 @@ fi
 
 for arg in "$@"; do
   if [ -d "$arg" ]; then
-    while IFS= read -r -d '' f; do add_file "$f"; done < <(
-      find "$arg" -maxdepth 2 -type f \( -name PKGBUILD -o -name '*.install' -o -name '*.hook' \) -print0 2>/dev/null
-    )
-  else
-    add_file "$arg"
+    # A dir may be a single package or a parent of several (e.g. ~/.cache/yay).
+    harvest_dir "$(cd "$arg" && pwd)" 2
+  elif [ -f "$arg" ]; then
+    # A file (yay's PKGBUILD): review its whole package dir so the sibling
+    # .install / .hook scriptlets are always included, not just this one file.
+    harvest_dir "$(cd "$(dirname "$arg")" && pwd)" 1
   fi
 done
 
 [ "${#ORDER[@]}" -eq 0 ] && fail_open "no PKGBUILD/.install/.hook files in arguments"
+
+# Set AUR_LLM_REVIEW_DEBUG=1 to see exactly which files are sent for each package
+# (useful to confirm install scriptlets were picked up).
+if [ "${AUR_LLM_REVIEW_DEBUG:-0}" = "1" ]; then
+  for d in "${ORDER[@]}"; do
+    warn "[debug] package ${d##*/}:"
+    while IFS= read -r f; do [ -n "$f" ] && warn "[debug]   $f"; done <<<"${PKG_FILES[$d]}"
+  done
+fi
 
 # ---- the stable threat-intel system prompt (DO NOT interpolate anything) ----
 # Kept large and byte-identical across runs so the prompt cache is reused across
