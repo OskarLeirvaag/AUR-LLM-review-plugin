@@ -600,12 +600,16 @@ render_verdict() {
     esac
   done
 
-  # usage line
-  local in cached out
+  # usage line — show cache writes AND reads so caching is self-evident:
+  #   cache_write > 0  on the first scan of the 5-min window (prefix written)
+  #   cache_read  > 0  on later scans that reuse the warm prefix (~0.1x cost)
+  local in cw cr out
   in=$(jq -r '.usage.input_tokens // 0' <<<"$resp")
-  cached=$(jq -r '.usage.cache_read_input_tokens // 0' <<<"$resp")
+  cw=$(jq -r '.usage.cache_creation_input_tokens // 0' <<<"$resp")
+  cr=$(jq -r '.usage.cache_read_input_tokens // 0' <<<"$resp")
   out=$(jq -r '.usage.output_tokens // 0' <<<"$resp")
-  printf '%s  tokens: in=%s cached=%s out=%s%s\n' "$C_DIM" "$in" "$cached" "$out" "$C_RST"
+  printf '%s  tokens: in=%s cache_write=%s cache_read=%s out=%s%s\n' \
+    "$C_DIM" "$in" "$cw" "$cr" "$out" "$C_RST"
 }
 
 # ---- scan one package into files (safe to run as a background job) ----------
