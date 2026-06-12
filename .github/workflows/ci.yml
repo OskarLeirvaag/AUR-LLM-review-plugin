@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ShellCheck and jq
+        run: sudo apt-get update && sudo apt-get install -y shellcheck jq
+      - name: Syntax
+        run: bash -n aur-llm-review install.sh test/run.sh
+      - name: ShellCheck
+        run: shellcheck aur-llm-review install.sh test/run.sh
+      - name: Regression tests
+        run: ./test/run.sh
+      - name: Whitespace
+        run: git diff --check $(git hash-object -t tree /dev/null) HEAD
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -3,12 +3,12 @@
 ANTHROPIC_API_KEY=PASTE-KEY-HERE
 
 # Optional overrides (defaults shown).
-# Valid models (security-review quality, descending cost): claude-opus-4-8,
-# claude-sonnet-4-6, claude-haiku-4-5. There is no "sonnet-8".
+# Supported choices: claude-opus-4-8 and claude-sonnet-4-6.
 MODEL=claude-opus-4-8
 
-# 1 = let the model use web search to verify source URLs / check reports (a bit slower).
-# 0 = offline, faster, no network tool.
+# 1 = allow source-verification searches. If Anthropic rejects web search with
+# structured output, that package is retried without search.
+# 0 = offline, faster, and lower cost.
 WEB_SEARCH=1
 
 # Max concurrent scans. Package 1 is always scanned alone first to warm the prompt

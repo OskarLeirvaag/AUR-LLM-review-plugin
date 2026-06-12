@@ -1,8 +1,29 @@
-# Never commit secrets or local config
+# Secrets and local configuration
 config
-*.key
+config.local
 .env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.secret
+credentials*
 
-# Scratch / test artifacts
+# Test, debug, and API artifacts
 /tmp-test/
+/test/tmp/
 *.log
+*.out
+*.response.json
+*.request.json
+
+# Editors and operating systems
+*~
+*.swp
+*.swo
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
