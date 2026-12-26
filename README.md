@@ -73,16 +73,41 @@ Keep it mode `600`.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ANTHROPIC_API_KEY` | required | Anthropic API key |
-| `MODEL` | `claude-opus-4-8` | Claude model ID |
+| `MODEL` | `claude-opus-5-6` | Claude model ID |
+| `EFFORT` | `high` | Thinking effort: `low`, `medium`, `high`, `xhigh` or `max` |
 | `WEB_SEARCH` | `1` | Allow up to three source-verification searches |
 | `PARALLEL` | `4` | Concurrent scans after the first cache-warming scan |
-| `MAX_FILE_BYTES` | `262144` | Per-file content limit; environment override only |
+| `MAX_FILE_BYTES` | `262144` | Per-file content limit |
+| `MAX_TOKENS` | `16000` | Output limit per request, including thinking |
+| `REQUEST_TIMEOUT` | `300` | Seconds to wait for each API request |
 
-The accepted model IDs are `claude-opus-4-8` and `claude-sonnet-4-6`. Sonnet is the lower-cost
-alternative. Web search must also be enabled for the organization in the Anthropic Console.
+Only the API key is required. Settings you leave out follow the tool's defaults, including after
+an update.
+
+`MODEL` accepts any Claude model ID that supports adaptive thinking and structured output, so new
+models need no code change. An ID the API does not know is reported as a failed scan. Claude Opus
+5.6 requires 30-day data retention; organizations with zero data retention should use
+`claude-opus-5-5`. `claude-sonnet-4-6` is a lower-cost alternative.
+
+On Opus 5.x, safety classifiers can decline a review of malware-like text. The tool then lets
+Anthropic retry it on a recommended fallback model and notes which model answered. If the review
+is still declined, the scan is reported as failed.
+
+Web search must also be enabled for the organization in the Anthropic Console.
 Anthropic documents citations as incompatible with structured JSON output; if a searched request
 hits that incompatibility or the selected model does not support web search, the tool reports it
 and retries that package without web search.
+
+## Changing What It Looks For
+
+- `prompt.md` holds the review instructions sent to Claude. Edit it to add indicators or change
+  how strict the verdicts are. Keep the untrusted-input section, which defends against prompt
+  injection.
+- `schema.json` defines the verdict format. The script reads `verdict`, `summary` and `findings`,
+  so renaming those also needs a change in `aur-llm-review`.
+
+Both files must stay beside the script; the installed command is a link back to this directory.
+Edits apply on the next run.
 
 ## Security And Privacy
 

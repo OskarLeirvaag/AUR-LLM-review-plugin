@@ -5,6 +5,13 @@
 `aur-llm-review` is a dependency-light Bash utility that runs as yay's PKGBUILD editor and
 screens AUR package text with Anthropic's Messages API.
 
+## Layout
+
+- `aur-llm-review`: the script. Setting defaults and validation are in `load_settings`.
+- `prompt.md`: the system prompt, sent verbatim.
+- `schema.json`: the structured verdict format.
+- `config.example`: every user setting, with its default commented out.
+
 ## Invariants
 
 - Always fail open but loudly. The executable must exit `0` so yay reaches its own proceed
@@ -37,6 +44,6 @@ fixtures synthetic and free of real credentials.
 
 - Preserve Bash 4.3 compatibility and avoid adding runtime dependencies without documenting them.
 - Update `README.md`, `config.example`, tests, and CI when changing public behavior or config.
-- Changes inside the embedded system prompt invalidate Anthropic's prompt cache and should be
+- Changes to `prompt.md` invalidate Anthropic's prompt cache and should be
   deliberate.
 - Preserve the GPL-3.0-only license identifier for new source files where an SPDX header is useful.

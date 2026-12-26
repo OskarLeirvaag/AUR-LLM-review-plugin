@@ -1,16 +1,30 @@
-# aur-llm-review configuration — copy to ~/.config/aur-llm-review/config (chmod 600)
+# aur-llm-review configuration: ~/.config/aur-llm-review/config (keep it chmod 600)
 # Get a key at https://console.anthropic.com/  ->  Settings -> API Keys
 ANTHROPIC_API_KEY=PASTE-KEY-HERE
 
-# Optional overrides (defaults shown).
-# Supported choices: claude-opus-4-8 and claude-sonnet-4-6.
-MODEL=claude-opus-4-8
+# Everything below is optional. The values shown are the defaults; uncomment a line to
+# change it. Lines left commented out follow the tool's defaults when you update.
 
-# 1 = allow source-verification searches. If Anthropic rejects web search with
-# structured output, that package is retried without search.
-# 0 = offline, faster, and lower cost.
-WEB_SEARCH=1
+# Any Claude model ID. Opus 5.6 requires 30-day data retention; claude-opus-5-5 does not.
+# claude-sonnet-4-6 costs less.
+#MODEL=claude-opus-5-6
 
-# Max concurrent scans. Package 1 is always scanned alone first to warm the prompt
-# cache; the rest fan out up to this many at a time (and read the warm cache).
-PARALLEL=4
+# How hard Claude thinks: low, medium, high, xhigh or max (not every model has them all).
+# Higher is slower and costs more.
+#EFFORT=high
+
+# 1 = let Claude search the web to check sources (up to 3 searches per package).
+# 0 = no searches; faster and cheaper.
+#WEB_SEARCH=1
+
+# Packages scanned at once, after the first one has warmed the prompt cache.
+#PARALLEL=4
+
+# Bytes of each file to send; longer files are truncated.
+#MAX_FILE_BYTES=262144
+
+# Output limit per request, thinking included. Raise it if scans hit the token limit.
+#MAX_TOKENS=16000
+
+# Seconds to wait for each API request.
+#REQUEST_TIMEOUT=300

@@ -33,7 +33,7 @@ setup_case() {
   mkdir -p "$XDG_CONFIG_HOME/aur-llm-review" "$MOCK_BIN" "$PACKAGE"
   cat >"$XDG_CONFIG_HOME/aur-llm-review/config" <<'EOF'
 ANTHROPIC_API_KEY=TEST_SECRET_DO_NOT_USE
-MODEL=claude-opus-4-8
+MODEL=claude-opus-5-6
 WEB_SEARCH=0
 PARALLEL=2
 EOF
@@ -82,6 +82,10 @@ if [ "$mode" = refusal ]; then
   jq -n '{stop_reason:"refusal",content:[{type:"text",text:"refused"}],usage:{}}'
   exit 0
 fi
+if [ "$mode" = schema_failed ]; then
+  jq -n '{stop_reason:"schema_enforcement_failed",content:[{type:"text",text:"{\"verdict\":\"SAFE\""}],usage:{}}'
+  exit 0
+fi
 if [ "$mode" = max_tokens ]; then
   jq -n '{stop_reason:"max_tokens",content:[{type:"text",text:"partial"}],usage:{}}'
   exit 0
@@ -92,9 +96,10 @@ verdict=$(jq -nc --arg verdict "$verdict_word" '{
   summary:"Synthetic package verdict.",
   findings:[{severity:"info",file:"PKGBUILD",detail:"Synthetic fixture."}]
 }')
-jq -n --arg text "$verdict" '{
+jq -n --arg text "$verdict" --arg model "${MOCK_SERVED_MODEL:-}" --arg preamble "${MOCK_PREAMBLE:-}" '
+(if $model == "" then {} else {model:$model} end) + {
   stop_reason:"end_turn",
-  content:[{type:"text",text:$text}],
+  content:((if $preamble == "" then [] else [{type:"text",text:$preamble}] end) + [{type:"text",text:$text}]),
   usage:{input_tokens:10,cache_creation_input_tokens:20,cache_read_input_tokens:0,output_tokens:5}
 }'
 EOF
@@ -102,7 +107,7 @@ EOF
   export HOME XDG_CONFIG_HOME MOCK_BIN PACKAGE
   export PATH="$MOCK_BIN:/usr/bin:/bin"
   export MOCK_CALLS="$CASE_DIR/curl.calls"
-  unset MOCK_MODE MOCK_CAPTURE MOCK_VERDICT AUR_LLM_REVIEW_DEBUG MAX_FILE_BYTES
+  unset MOCK_MODE MOCK_SERVED_MODEL MOCK_PREAMBLE MOCK_CAPTURE MOCK_VERDICT AUR_LLM_REVIEW_DEBUG MAX_FILE_BYTES
 }
 
 run_review() {
@@ -166,6 +171,35 @@ assert_contains "$CASE_DIR/out" "API refused the security review" "handles API r
 assert_contains "$CASE_DIR/out" "One or more scans failed" "refusal fails open loudly"
 
 setup_case
+export MOCK_MODE=schema_failed
+run_review "$CASE_DIR/out" "$PACKAGE"
+assert_contains "$CASE_DIR/out" "did not match the verdict schema" "handles schema enforcement failures"
+assert_not_contains "$CASE_DIR/out" "[SAFE]" "schema failure never renders as SAFE"
+assert_contains "$CASE_DIR/out" "One or more scans failed" "schema failure fails open loudly"
+
+setup_case
+export MOCK_PREAMBLE="Checking the upstream source first."
+run_review "$CASE_DIR/out" "$PACKAGE"
+assert_contains "$CASE_DIR/out" "[SAFE] package" "reads the verdict from the last text block"
+
+setup_case
+export MOCK_CAPTURE="$CASE_DIR/request.json" MOCK_SERVED_MODEL=claude-opus-4-8
+run_review "$CASE_DIR/out" "$PACKAGE"
+assert_eq "$(jq -r '.model + " " + .fallbacks' "$MOCK_CAPTURE")" "claude-opus-5-6 default" "Opus 5.x requests opt into refusal fallbacks"
+assert_contains "$CASE_DIR/out" "claude-opus-4-8 answered instead of claude-opus-5-6" "reports a fallback model"
+
+setup_case
+sed -i '/^MODEL=/d' "$XDG_CONFIG_HOME/aur-llm-review/config"
+run_review "$CASE_DIR/out" "$PACKAGE"
+assert_contains "$CASE_DIR/out" "[SAFE] package" "built-in default model is accepted"
+
+setup_case
+sed -i 's/^MODEL=.*/MODEL=claude-sonnet-4-6/' "$XDG_CONFIG_HOME/aur-llm-review/config"
+export MOCK_CAPTURE="$CASE_DIR/request.json"
+run_review "$CASE_DIR/out" "$PACKAGE"
+assert_eq "$(jq 'has("fallbacks")' "$MOCK_CAPTURE")" "false" "older models do not send fallbacks"
+
+setup_case
 export MOCK_MODE=max_tokens
 run_review "$CASE_DIR/out" "$PACKAGE"
 assert_contains "$CASE_DIR/out" "output-token limit" "handles truncated API output"
@@ -178,10 +212,48 @@ run_review "$CASE_DIR/out" "$PACKAGE"
 assert_contains "$MOCK_CAPTURE" "[truncated: file is" "marks oversized text as truncated"
 
 setup_case
-sed -i 's/claude-opus-4-8/unsupported-model/' "$XDG_CONFIG_HOME/aur-llm-review/config"
+sed -i 's/claude-opus-5-6/unsupported-model/' "$XDG_CONFIG_HOME/aur-llm-review/config"
 run_review "$CASE_DIR/out" "$PACKAGE"
 assert_contains "$CASE_DIR/out" "unsupported MODEL" "rejects incompatible model configuration"
 assert_eq "$(wc -l <"$MOCK_CALLS")" "0" "unsupported model makes no API request"
+
+setup_case
+printf 'EFFORT=extreme\n' >>"$XDG_CONFIG_HOME/aur-llm-review/config"
+run_review "$CASE_DIR/out" "$PACKAGE"
+assert_contains "$CASE_DIR/out" "EFFORT must be" "validates effort"
+assert_eq "$(wc -l <"$MOCK_CALLS")" "0" "invalid effort makes no API request"
+
+setup_case
+printf 'EFFORT=low\nMAX_TOKENS=9000\nMODEL=claude-future-9\n' >>"$XDG_CONFIG_HOME/aur-llm-review/config"
+export MOCK_CAPTURE="$CASE_DIR/request.json"
+run_review "$CASE_DIR/out" "$PACKAGE"
+assert_eq "$(jq -r '"\(.model) \(.output_config.effort) \(.max_tokens)"' "$MOCK_CAPTURE")" \
+  "claude-future-9 low 9000" "config settings reach the request"
+
+setup_case
+sed 's/PASTE-KEY-HERE/TEST_SECRET_DO_NOT_USE/' "$ROOT/config.example" >"$XDG_CONFIG_HOME/aur-llm-review/config"
+export MOCK_CAPTURE="$CASE_DIR/default.json"
+run_review "$CASE_DIR/out" "$PACKAGE"
+sed 's/PASTE-KEY-HERE/TEST_SECRET_DO_NOT_USE/; s/^#\([A-Z_]*=\)/\1/' "$ROOT/config.example" \
+  >"$XDG_CONFIG_HOME/aur-llm-review/config"
+export MOCK_CAPTURE="$CASE_DIR/example.json"
+run_review "$CASE_DIR/out" "$PACKAGE"
+if cmp -s "$CASE_DIR/default.json" "$CASE_DIR/example.json"; then
+  pass "config.example shows the real request defaults"
+else
+  fail "config.example shows the real request defaults"
+fi
+
+setup_case
+ln -s "$ROOT/aur-llm-review" "$CASE_DIR/linked"
+"$CASE_DIR/linked" "$PACKAGE" >"$CASE_DIR/out" 2>&1
+assert_contains "$CASE_DIR/out" "[SAFE] package" "finds prompt and schema through the installed link"
+
+setup_case
+cp "$ROOT/aur-llm-review" "$CASE_DIR/copied"
+"$CASE_DIR/copied" "$PACKAGE" >"$CASE_DIR/out" 2>&1
+assert_contains "$CASE_DIR/out" "missing prompt file" "missing prompt fails open loudly"
+assert_eq "$(wc -l <"$MOCK_CALLS")" "0" "missing prompt makes no API request"
 
 setup_case
 sed -i 's/PARALLEL=2/PARALLEL=zero/' "$XDG_CONFIG_HOME/aur-llm-review/config"
